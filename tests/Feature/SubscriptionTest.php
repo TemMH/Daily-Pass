@@ -41,6 +41,34 @@ final class SubscriptionTest extends TestCase
         self::assertSame(['Welcome to Daily Pass. Text STOP to cancel.'], array_slice($this->messages(), $before));
     }
 
+    public function testOperatorRegistrationCanBeChargedAndStopPreventsAnotherDebit(): void
+    {
+        $this->notify('REGISTERED', $this->time());
+        self::assertSame('ACTIVE', $this->subscriptionStatus()['state']);
+
+        $job = self::SERVICE . '/jobs/daily-charge';
+        $subscriber = ['msisdn' => $this->number];
+        $ledger = self::MOCK . '/debits?subscriberId=' . urlencode($this->number);
+        self::assertSame(1, $this->request($job, $subscriber)['attempted']);
+        self::assertCount(1, $this->request($ledger));
+
+        $this->stop();
+        $this->notify('REGISTERED', $this->time(1));
+        self::assertSame('INACTIVE', $this->subscriptionStatus()['state']);
+        self::assertSame(0, $this->request($job, $subscriber)['attempted']);
+
+        require_once '/infra/carrier.php';
+        $debit = $this->request('http://platform-mock/caas/direct/debit', carrierCredentials() + [
+            'subscriberId' => $this->number,
+            'externalTrxId' => bin2hex(random_bytes(16)),
+            'amount' => '5.00',
+            'currency' => 'XTS',
+            'paymentInstrumentName' => 'Mobile Account',
+        ]);
+        self::assertSame('E1308', $debit['statusCode']);
+        self::assertCount(1, $this->request($ledger));
+    }
+
     public function testSubscriptionNotificationsApplyInTimestampOrder(): void
     {
         $this->notify('REGISTERED', $this->time());
@@ -52,6 +80,18 @@ final class SubscriptionTest extends TestCase
 
         $this->notify('REGISTERED', $this->time(3));
         self::assertSame('ACTIVE', $this->subscriptionStatus()['state']);
+    }
+
+    public function testOperatorUnregistrationUsesCurrentTimeWhenTimestampIsOmitted(): void
+    {
+        $this->optIn();
+        $ack = $this->request(self::MOCK . '/notification', [
+            'subscriberId' => $this->number,
+            'status' => 'UNREGISTERED',
+        ]);
+
+        self::assertSame(self::ACK, $ack);
+        self::assertSame('INACTIVE', $this->subscriptionStatus()['state']);
     }
 
     public function testPendingAndChargeNotificationsLeaveActiveStateIntact(): void
