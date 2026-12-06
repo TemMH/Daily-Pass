@@ -7,7 +7,6 @@ use app\carrier\Platform;
 use yii\db\Connection;
 use yii\db\Query;
 use yii\web\NotFoundHttpException;
-use yii\web\ServiceUnavailableHttpException;
 
 final class Lifecycle
 {
@@ -28,7 +27,7 @@ final class Lifecycle
 
     public function optIn(string $number): array
     {
-        return $this->locked($number, function () use ($number) {
+        return SubscriberLock::run($this->db, $number, function () use ($number) {
             $row = $this->ensure($number);
             if ($row['cancel_pending']) {
                 $this->finishStop($row);
@@ -50,7 +49,7 @@ final class Lifecycle
 
     public function stop(string $number): void
     {
-        $this->locked($number, function () use ($number) {
+        SubscriberLock::run($this->db, $number, function () use ($number) {
             $row = $this->ensure($number);
             if (!$row['stopped']) {
                 $this->update($number, [
@@ -95,7 +94,7 @@ final class Lifecycle
             return;
         }
 
-        $this->locked($number, function () use ($event, $number, $status, $time) {
+        SubscriberLock::run($this->db, $number, function () use ($event, $number, $status, $time) {
             $this->db->transaction(function () use ($event, $number, $status, $time) {
                 if ((new Query())->from('subscription_event')->where(['event_key' => $event['event_key']])->exists($this->db)) {
                     return;
@@ -105,7 +104,7 @@ final class Lifecycle
                     $row = $this->ensure($number);
                     $register = $status === 'REGISTERED';
                     $newer = $time > ($row['event_time'] ?? '') || (!$register && $time === $row['event_time']);
-                    if ($newer && (!$register || !$row['stopped'])) {
+                    if ($newer && (!$register || (!$row['stopped'] && $row['state'] !== 'SUSPENDED'))) {
                         $this->update($number, ['state' => $register ? 'ACTIVE' : 'INACTIVE', 'event_time' => $time]);
                         $outcome = 'applied';
                     }
@@ -137,16 +136,5 @@ final class Lifecycle
         $this->db->createCommand()->update('subscription', $fields, ['msisdn' => $number])->execute();
     }
 
-    private function locked(string $number, callable $work): mixed
-    {
-        $params = [':key' => hash('sha256', 'daily-pass:' . $number)];
-        if ((int)$this->db->createCommand('SELECT GET_LOCK(:key, 10)', $params)->queryScalar() !== 1) {
-            throw new ServiceUnavailableHttpException('Subscription is busy');
-        }
-        try {
-            return $work();
-        } finally {
-            $this->db->createCommand('SELECT RELEASE_LOCK(:key)', $params)->queryScalar();
-        }
-    }
+
 }
