@@ -14,6 +14,7 @@ services:
     command: ["php", "/infra/secrets.php"]
     volumes:
       - root-secret:/credentials/root
+      - platform-secret:/credentials/platform
       - service-secret:/credentials/daily_pass
       - mock-secret:/credentials/carrier_mock
 
@@ -44,14 +45,17 @@ services:
       - mock-secret:/credentials/carrier_mock:ro
     depends_on:
       db: { condition: service_healthy }
-    command: ["sh", "-ec", "php /infra/provision.php && php yii migrate/up --interactive=0"]
+    command: ["sh", "-ec", "php /infra/provision.php && php yii migrate/up --interactive=0 && DB_NAME=carrier_mock php yii migrate/up --migrationPath=/mock-migrations --interactive=0"]
 
   service:
     build: *service-build
     environment:
       DB_NAME: daily_pass
+      CARRIER_URL: http://platform-mock
+      SUBSCRIBER_ALIASES: '{"tel:1000000001":"masked-demo","tel:0000000001":"masked-test"}'
     volumes:
       - service-secret:/credentials/daily_pass:ro
+      - platform-secret:/credentials/platform:ro
     ports:
       - "127.0.0.1:${SERVICE_PORT:-8080}:80"
     depends_on:
@@ -62,8 +66,10 @@ services:
     build: { context: ., target: platform-mock }
     environment:
       DB_NAME: carrier_mock
+      SERVICE_URL: http://service
     volumes:
       - mock-secret:/credentials/carrier_mock:ro
+      - platform-secret:/credentials/platform:ro
     ports:
       - "127.0.0.1:${MOCK_PORT:-8081}:80"
     depends_on:
@@ -78,6 +84,7 @@ services:
       platform-mock: { condition: service_healthy }
 
 volumes:
+  platform-secret:
   mysql-data:
   root-secret:
   service-secret:

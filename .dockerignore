@@ -10,3 +10,4 @@ service/runtime/
 !platform-mock/**
 !tests/
 !tests/**
+tests/vendor/
