@@ -1,0 +1,84 @@
+x-service-build: &service-build
+  context: .
+  target: service
+
+x-http-health: &http-health
+  test: ["CMD", "php", "-r", "exit(file_get_contents('http://localhost/health') === false ? 1 : 0);"]
+  interval: 5s
+  timeout: 3s
+  retries: 12
+
+services:
+  secrets:
+    build: { context: ., target: bootstrap }
+    command: ["php", "/infra/secrets.php"]
+    volumes:
+      - root-secret:/credentials/root
+      - service-secret:/credentials/daily_pass
+      - mock-secret:/credentials/carrier_mock
+
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /credentials/root/password
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - root-secret:/credentials/root:ro
+    depends_on:
+      secrets: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--host=127.0.0.1", "--silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  migrate:
+    build: *service-build
+    environment:
+      DB_NAME: daily_pass
+    volumes:
+      - root-secret:/credentials/root:ro
+      - service-secret:/credentials/daily_pass:ro
+      - mock-secret:/credentials/carrier_mock:ro
+    depends_on:
+      db: { condition: service_healthy }
+    command: ["sh", "-ec", "php /infra/provision.php && php yii migrate/up --interactive=0"]
+
+  service:
+    build: *service-build
+    environment:
+      DB_NAME: daily_pass
+    volumes:
+      - service-secret:/credentials/daily_pass:ro
+    ports:
+      - "127.0.0.1:${SERVICE_PORT:-8080}:80"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: *http-health
+
+  platform-mock:
+    build: { context: ., target: platform-mock }
+    environment:
+      DB_NAME: carrier_mock
+    volumes:
+      - mock-secret:/credentials/carrier_mock:ro
+    ports:
+      - "127.0.0.1:${MOCK_PORT:-8081}:80"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: *http-health
+
+  tests:
+    profiles: [test]
+    build: { context: ., target: tests }
+    depends_on:
+      service: { condition: service_healthy }
+      platform-mock: { condition: service_healthy }
+
+volumes:
+  mysql-data:
+  root-secret:
+  service-secret:
+  mock-secret:

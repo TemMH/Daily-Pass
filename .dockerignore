@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!infra/
+!infra/**
+!service/
+!service/**
+service/vendor/
+service/runtime/
+!platform-mock/
+!platform-mock/**
+!tests/
+!tests/**
