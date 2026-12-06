@@ -32,7 +32,7 @@ try {
         $result = match ($path) {
             '/demo/debit-scenario' => configureDebit($db, $input),
             '/subscription/send', '/sms/send', '/caas/direct/debit' => platformRequest($db, $path, $input),
-            '/demo/notification', '/demo/mo' => pushCallback($path, $input),
+            '/demo/notification', '/demo/mo' => pushCallback($db, $path, $input),
             default => null,
         };
     } else {

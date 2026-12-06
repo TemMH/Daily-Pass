@@ -29,8 +29,10 @@ function platformRequest(PDO $db, string $path, array $input): array
         if ($status === 'UNREGISTERED') {
             waitAtGate($db, $subscriber, 'stop');
         }
-        $db->prepare('INSERT INTO registration (subscriber_id,status) VALUES (?,?) ON DUPLICATE KEY UPDATE status=?')
-            ->execute([$subscriber, $status, $status]);
+        $stopped = (int)($status === 'UNREGISTERED');
+        $db->prepare('INSERT INTO registration (subscriber_id,status,event_time,stopped) VALUES (?,?,UTC_TIMESTAMP(6),?)
+            ON DUPLICATE KEY UPDATE status=?,event_time=UTC_TIMESTAMP(6),stopped=?')
+            ->execute([$subscriber, $status, $stopped, $status, $stopped]);
         return $result + ['subscriptionStatus' => $status, 'requestId' => bin2hex(random_bytes(8))];
     }
     $destinations = $input['destinationAddresses'] ?? null;
@@ -52,11 +54,44 @@ function platformRequest(PDO $db, string $path, array $input): array
     return $result;
 }
 
-function pushCallback(string $path, array $input): array
+function pushCallback(PDO $db, string $path, array $input): array
 {
     $notification = $path === '/demo/notification';
     $body = ['applicationId' => carrierCredentials()['applicationId'], 'version' => '1.0'] + $input;
-    $body += $notification ? ['frequency' => 'Daily', 'timeStamp' => gmdate('c')] : ['encoding' => '0'];
+    $body += $notification
+        ? ['frequency' => 'Daily', 'timeStamp' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.uP')]
+        : ['encoding' => '0'];
+    if ($notification) {
+        applyRegistrationEvent($db, $body);
+    }
     $endpoint = $notification ? '/webhooks/subscription' : '/webhooks/sms';
     return postCarrierJson(getenv('SERVICE_URL') . $endpoint, $body);
+}
+
+function applyRegistrationEvent(PDO $db, array $event): void
+{
+    $subscriber = $event['subscriberId'] ?? null;
+    $status = $event['status'] ?? null;
+    $rawTime = $event['timeStamp'];
+    if (!is_string($subscriber) || $subscriber === '' || strlen($subscriber) > 255
+        || !is_string($event['frequency']) || $event['frequency'] === '' || strlen($event['frequency']) > 255
+        || !in_array($status, ['REGISTERED', 'UNREGISTERED', 'PENDING', 'CHARGE'], true)
+        || !is_string($rawTime) || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/D', $rawTime)) {
+        throw new InvalidArgumentException('Invalid subscription event');
+    }
+    $parts = date_parse($rawTime);
+    if ($parts['warning_count'] || $parts['error_count']) {
+        throw new InvalidArgumentException('Invalid subscription event timestamp');
+    }
+    if ($status === 'PENDING' || $status === 'CHARGE') {
+        return;
+    }
+
+    $utc = (new DateTimeImmutable($rawTime))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+    $applies = "(incoming.status = 'UNREGISTERED' OR registration.stopped = 0)
+        AND (registration.event_time IS NULL OR incoming.event_time > registration.event_time
+            OR (incoming.event_time = registration.event_time AND incoming.status = 'UNREGISTERED'))";
+    $db->prepare("INSERT INTO registration (subscriber_id,status,event_time) VALUES (?,?,?) AS incoming
+        ON DUPLICATE KEY UPDATE status=IF($applies,incoming.status,registration.status),
+        event_time=IF($applies,incoming.event_time,registration.event_time)")->execute([$subscriber,$status,$utc]);
 }
