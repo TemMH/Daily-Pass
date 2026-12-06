@@ -12,17 +12,25 @@ RUN docker-php-ext-install pdo_mysql \
     && printf '<Directory /var/www/html>\nFallbackResource /index.php\n</Directory>\n' > /etc/apache2/conf-available/front-controller.conf \
     && a2enconf front-controller
 WORKDIR /var/www
-COPY infra/database.php /infra/database.php
+COPY infra/database.php infra/carrier.php /infra/
 
 FROM web AS service
 COPY --from=dependencies /build/vendor vendor
 COPY service/ ./
+COPY platform-mock/migrations /mock-migrations
 COPY infra/provision.php /infra/provision.php
 RUN mkdir -p migrations runtime && chown www-data:www-data runtime
 
 FROM web AS platform-mock
 COPY platform-mock/ ./
 
+FROM composer:2 AS test-dependencies
+WORKDIR /build
+COPY tests/composer.json tests/composer.lock ./
+RUN composer install --no-interaction --prefer-dist
+
 FROM php:8.3-apache AS tests
-COPY tests/ /tests/
-CMD ["php", "/tests/foundation.php"]
+WORKDIR /tests
+COPY --from=test-dependencies /build/vendor vendor
+COPY tests/ ./
+CMD ["sh", "-ec", "php foundation.php && php vendor/bin/phpunit --do-not-cache-result Feature"]

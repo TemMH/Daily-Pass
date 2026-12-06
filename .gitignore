@@ -1,3 +1,4 @@
 /service/vendor/
 /service/runtime/
 /.env
+/tests/vendor/
