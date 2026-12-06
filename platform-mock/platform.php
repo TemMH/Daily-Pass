@@ -10,6 +10,9 @@ function platformRequest(PDO $db, string $path, array $input): array
         }
     }
     $result = ['version' => '1.0', 'statusCode' => 'S1000', 'statusDetail' => 'Success'];
+    if ($path === '/caas/direct/debit') {
+        return directDebit($db, $input);
+    }
     if (($input['version'] ?? null) !== '1.0') {
         throw new InvalidArgumentException('Unsupported version');
     }
@@ -23,6 +26,9 @@ function platformRequest(PDO $db, string $path, array $input): array
             '0' => 'UNREGISTERED',
             default => throw new InvalidArgumentException('Invalid action'),
         };
+        if ($status === 'UNREGISTERED') {
+            waitAtGate($db, $subscriber, 'stop');
+        }
         $db->prepare('INSERT INTO registration (subscriber_id,status) VALUES (?,?) ON DUPLICATE KEY UPDATE status=?')
             ->execute([$subscriber, $status, $status]);
         return $result + ['subscriptionStatus' => $status, 'requestId' => bin2hex(random_bytes(8))];

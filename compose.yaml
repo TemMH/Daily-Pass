@@ -51,6 +51,7 @@ services:
     build: *service-build
     environment:
       DB_NAME: daily_pass
+      DAILY_FEE: "${DAILY_FEE:-5.00}"
       CARRIER_URL: http://platform-mock
       SUBSCRIBER_ALIASES: '{"tel:1000000001":"masked-demo","tel:0000000001":"masked-test"}'
     volumes:
@@ -78,6 +79,12 @@ services:
 
   tests:
     profiles: [test]
+    environment:
+      DB_NAME: daily_pass
+      CARRIER_URL: http://platform-mock
+    volumes:
+      - service-secret:/credentials/daily_pass:ro
+      - platform-secret:/credentials/platform:ro
     build: { context: ., target: tests }
     depends_on:
       service: { condition: service_healthy }

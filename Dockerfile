@@ -29,7 +29,7 @@ WORKDIR /build
 COPY tests/composer.json tests/composer.lock ./
 RUN composer install --no-interaction --prefer-dist
 
-FROM php:8.3-apache AS tests
+FROM service AS tests
 WORKDIR /tests
 COPY --from=test-dependencies /build/vendor vendor
 COPY tests/ ./

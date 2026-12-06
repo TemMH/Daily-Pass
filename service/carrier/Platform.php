@@ -22,6 +22,14 @@ final class Platform
         ]);
     }
 
+    public function debit(string $subscriber, string $key, string $amount): array
+    {
+        return carrierJsonResponse(getenv('CARRIER_URL') . '/caas/direct/debit', carrierCredentials() + [
+            'subscriberId' => $subscriber, 'externalTrxId' => $key,
+            'amount' => $amount, 'currency' => 'XTS', 'paymentInstrumentName' => 'Mobile Account',
+        ]);
+    }
+
     private function send(string $path, array $fields): void
     {
         try {
