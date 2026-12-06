@@ -1,0 +1,15 @@
+{
+    "name": "daily-pass/service",
+    "type": "project",
+    "require": {
+        "php": "~8.3.0",
+        "ext-pdo_mysql": "*",
+        "yiisoft/yii2": "~2.0.54",
+        "yidas/yii2-composer-bower-skip": "^2.0"
+    },
+    "config": {
+        "platform": { "php": "8.3.0" },
+        "allow-plugins": { "yiisoft/yii2-composer": true },
+        "sort-packages": true
+    }
+}
